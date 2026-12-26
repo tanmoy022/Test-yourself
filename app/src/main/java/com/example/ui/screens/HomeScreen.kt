@@ -118,7 +118,7 @@ fun HomeScreen(
         QuickNavTile(Routes.HISTORY, "Test History", "$attemptCount completed", Icons.Outlined.History),
         QuickNavTile(Routes.BOOKMARKS, "Bookmarks", "$bookmarkCount starred", Icons.Outlined.BookmarkBorder),
         QuickNavTile(Routes.ANALYTICS, "Analytics", "Subject accuracy trends", Icons.Outlined.Analytics),
-        QuickNavTile(Routes.SETTINGS, "Themes & Sync", "Icons, rules & backup", Icons.Outlined.Settings)
+        QuickNavTile(Routes.SETTINGS, "Themes & Updates", "Icons, sync & backup", Icons.Outlined.Settings)
     )
 
     LazyColumn(
@@ -225,7 +225,7 @@ fun HomeScreen(
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "Extract questions from books with OCR, audit answers with Gemini AI, and practice under real CU & GST exam rules.",
+                            text = "Extract questions with offline OCR, update verified admission questions, and practice under real CU & GST exam rules.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

@@ -84,10 +84,7 @@ class QuestionBankViewModel(private val container: AppContainer) : ViewModel() {
 
     fun toggleBookmark(question: QuestionEntity) {
         viewModelScope.launch {
-            val result = container.questionRepository.toggleBookmark(question.id, question.isBookmarked)
-            result.onFailure { err ->
-                _feedbackMessage.value = "Bookmark saved locally; cloud sync failed: ${err.localizedMessage ?: "Error"}"
-            }
+            container.questionRepository.toggleBookmark(question.id, question.isBookmarked)
         }
     }
 
@@ -95,11 +92,7 @@ class QuestionBankViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             when (val outcome = container.questionRepository.updateQuestion(question)) {
                 is QuestionSaveOutcome.Saved -> {
-                    _feedbackMessage.value = when {
-                        outcome.cloudError != null -> "Saved locally; cloud sync failed: ${outcome.cloudError}"
-                        outcome.queuedOffline -> "Question updated offline — queued for sync."
-                        else -> "Question updated and synced to Firestore."
-                    }
+                    _feedbackMessage.value = "Question updated locally on this device."
                 }
                 is QuestionSaveOutcome.DuplicateConflict -> {
                     _feedbackMessage.value = outcome.message
@@ -113,10 +106,8 @@ class QuestionBankViewModel(private val container: AppContainer) : ViewModel() {
 
     fun deleteQuestion(question: QuestionEntity) {
         viewModelScope.launch {
-            val result = container.questionRepository.deleteQuestion(question)
-            result.onFailure { err ->
-                _feedbackMessage.value = "Deleted locally; cloud delete queued after error: ${err.localizedMessage ?: "Error"}"
-            }
+            container.questionRepository.deleteQuestion(question)
+            _feedbackMessage.value = "Question removed from this device."
         }
     }
 }

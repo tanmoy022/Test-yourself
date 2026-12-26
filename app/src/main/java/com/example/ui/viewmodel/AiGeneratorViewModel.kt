@@ -80,10 +80,18 @@ class AiGeneratorViewModel(private val container: AppContainer) : ViewModel() {
             return
         }
 
+        val aiProvider = container.activeAiProvider
+        if (!aiProvider.isConfigured) {
+            _uiState.update {
+                it.copy(errorMessage = aiProvider.statusSummary + " You can still add questions manually below.")
+            }
+            return
+        }
+
         viewModelScope.launch {
             _uiState.update { it.copy(isGenerating = true, errorMessage = null, statusMessage = null) }
             try {
-                val drafts = container.geminiAiService.generateMcqsFromContent(
+                val drafts = aiProvider.generateMcqsFromContent(
                     sourceContent = state.sourceText,
                     targetCount = state.targetCount,
                     universityLabel = state.targetUniversity.displayName,
@@ -95,7 +103,7 @@ class AiGeneratorViewModel(private val container: AppContainer) : ViewModel() {
                     _uiState.update {
                         it.copy(
                             isGenerating = false,
-                            errorMessage = "The AI model did not return any valid MCQs. Try providing clearer educational text."
+                            errorMessage = "The AI provider did not return any valid MCQs. Try providing clearer educational text."
                         )
                     }
                 } else {
@@ -131,10 +139,15 @@ class AiGeneratorViewModel(private val container: AppContainer) : ViewModel() {
             _uiState.update { it.copy(errorMessage = "Verification requires an internet connection.") }
             return
         }
+        val aiProvider = container.activeAiProvider
+        if (!aiProvider.isConfigured) {
+            _uiState.update { it.copy(errorMessage = aiProvider.statusSummary) }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(verifyingDraftId = draft.id, errorMessage = null) }
             try {
-                val result = container.geminiAiService.verifyMcq(
+                val result = aiProvider.verifyMcq(
                     questionText = draft.questionText,
                     optionA = draft.optionA,
                     optionB = draft.optionB,
@@ -182,10 +195,15 @@ class AiGeneratorViewModel(private val container: AppContainer) : ViewModel() {
             _uiState.update { it.copy(errorMessage = "Missing source content to regenerate this question.") }
             return
         }
+        val aiProvider = container.activeAiProvider
+        if (!aiProvider.isConfigured) {
+            _uiState.update { it.copy(errorMessage = aiProvider.statusSummary) }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(verifyingDraftId = draft.id, errorMessage = null) }
             try {
-                val fresh = container.geminiAiService.generateMcqsFromContent(
+                val fresh = aiProvider.generateMcqsFromContent(
                     sourceContent = source,
                     targetCount = 1,
                     universityLabel = state.targetUniversity.displayName,
@@ -260,11 +278,7 @@ class AiGeneratorViewModel(private val container: AppContainer) : ViewModel() {
                 when (outcome) {
                     is QuestionSaveOutcome.Saved -> s.copy(
                         reviewDrafts = s.reviewDrafts.filterNot { it.id == draft.id },
-                        statusMessage = when {
-                            outcome.cloudError != null -> "Approved locally; cloud sync failed: ${outcome.cloudError}"
-                            outcome.queuedOffline -> "Approved & saved offline — queued for sync."
-                            else -> "Approved, saved & synced to Firestore."
-                        }
+                        statusMessage = "Approved and saved locally on this device."
                     )
                     is QuestionSaveOutcome.DuplicateConflict -> s.copy(
                         reviewDrafts = s.reviewDrafts.filterNot { it.id == draft.id },
@@ -362,11 +376,7 @@ class AiGeneratorViewModel(private val container: AppContainer) : ViewModel() {
             _uiState.update {
                 when (outcome) {
                     is QuestionSaveOutcome.Saved -> it.copy(
-                        statusMessage = when {
-                            outcome.cloudError != null -> "Saved locally; cloud sync failed: ${outcome.cloudError}"
-                            outcome.queuedOffline -> "Question saved offline — queued for sync."
-                            else -> "Question saved & synced to Firestore."
-                        }
+                        statusMessage = "Question saved locally on this device."
                     )
                     is QuestionSaveOutcome.DuplicateConflict -> it.copy(statusMessage = outcome.message)
                     is QuestionSaveOutcome.Failure -> it.copy(errorMessage = outcome.message)

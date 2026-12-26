@@ -3,12 +3,17 @@ package com.example
 import android.content.Context
 import com.example.core.LauncherIconManager
 import com.example.core.NetworkMonitor
+import com.example.data.ai.AiProvider
+import com.example.data.ai.AiProviderType
+import com.example.data.ai.DisabledAiProvider
 import com.example.data.ai.GeminiAiService
 import com.example.data.ai.MlKitOcrService
+import com.example.data.ai.OpenRouterAiProvider
+import com.example.data.ai.OpenRouterConfig
+import com.example.data.local.LOCAL_OWNER_UID
 import com.example.data.local.TestYourselfDatabase
 import com.example.data.local.ThemePreferences
 import com.example.data.remote.FirestoreRepository
-import com.example.data.remote.SyncCoordinator
 import com.example.data.repository.ExamRepository
 import com.example.data.repository.QuestionRepository
 import com.example.data.repository.TestHistoryRepository
@@ -18,18 +23,15 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Manual dependency container providing shared singletons across ViewModels.
- * Active Firebase Auth UID is tracked centrally so Room queries, DataStore keys,
- * and SyncCoordinator outbox flushes stay strictly isolated per account.
+ *
+ * Architecture:
+ * - No user authentication or account required.
+ * - Personal data (bookmarks, attempts, results, drafts, settings) stays strictly local in Room/DataStore.
+ * - Firestore client is read-only against the central `/sharedQuestions` database.
+ * - AI provider is strictly optional (defaults to Off / Local Only; ready for future OpenRouter integration).
  */
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
-
-    private val _activeUserUid = MutableStateFlow<String?>(null)
-    val activeUserUid: StateFlow<String?> = _activeUserUid.asStateFlow()
-
-    fun setActiveUserUid(uid: String?) {
-        _activeUserUid.value = uid?.takeIf { it.isNotBlank() }
-    }
 
     val database: TestYourselfDatabase by lazy { TestYourselfDatabase.getInstance(appContext) }
     val themePreferences: ThemePreferences by lazy { ThemePreferences(appContext) }
@@ -37,24 +39,11 @@ class AppContainer(context: Context) {
     val networkMonitor: NetworkMonitor by lazy { NetworkMonitor(appContext) }
     val firestoreRepository: FirestoreRepository by lazy { FirestoreRepository(appContext) }
 
-    val syncCoordinator: SyncCoordinator by lazy {
-        SyncCoordinator(
-            outboxDao = database.syncOutboxDao(),
-            questionDao = database.questionDao(),
-            testAttemptDao = database.testAttemptDao(),
-            draftSessionDao = database.draftSessionDao(),
-            themePreferences = themePreferences,
-            firestoreRepository = firestoreRepository,
-            networkMonitor = networkMonitor
-        )
-    }
-
     val questionRepository: QuestionRepository by lazy {
         QuestionRepository(
             questionDao = database.questionDao(),
             archiveDao = database.archiveDao(),
-            activeUidFlow = activeUserUid,
-            syncCoordinator = syncCoordinator
+            localOwnerId = LOCAL_OWNER_UID
         )
     }
     val examRepository: ExamRepository by lazy {
@@ -62,17 +51,33 @@ class AppContainer(context: Context) {
             examRuleDao = database.examRuleDao(),
             archiveDao = database.archiveDao(),
             draftSessionDao = database.draftSessionDao(),
-            activeUidFlow = activeUserUid
+            localOwnerId = LOCAL_OWNER_UID
         )
     }
     val testHistoryRepository: TestHistoryRepository by lazy {
         TestHistoryRepository(
             testAttemptDao = database.testAttemptDao(),
-            activeUidFlow = activeUserUid,
-            syncCoordinator = syncCoordinator
+            localOwnerId = LOCAL_OWNER_UID
         )
     }
 
     val ocrService: MlKitOcrService by lazy { MlKitOcrService(appContext) }
-    val geminiAiService: GeminiAiService by lazy { GeminiAiService() }
+
+    private val disabledAiProvider by lazy { DisabledAiProvider() }
+    private val openRouterAiProvider by lazy { OpenRouterAiProvider(configProvider = { OpenRouterConfig() }) }
+    private val optionalGeminiAiProvider by lazy { GeminiAiService() }
+
+    private val _selectedAiProviderType = MutableStateFlow(AiProviderType.NONE)
+    val selectedAiProviderType: StateFlow<AiProviderType> = _selectedAiProviderType.asStateFlow()
+
+    fun setSelectedAiProviderType(type: AiProviderType) {
+        _selectedAiProviderType.value = type
+    }
+
+    val activeAiProvider: AiProvider
+        get() = when (_selectedAiProviderType.value) {
+            AiProviderType.NONE -> disabledAiProvider
+            AiProviderType.OPENROUTER -> openRouterAiProvider
+            AiProviderType.GEMINI_OPTIONAL -> optionalGeminiAiProvider
+        }
 }

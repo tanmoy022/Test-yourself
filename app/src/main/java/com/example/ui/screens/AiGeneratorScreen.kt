@@ -55,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.ai.AiProviderType
 import com.example.data.model.GeneratedMcqDraft
 import com.example.data.model.QuestionOrigin
 import com.example.data.model.UniversityCode
@@ -71,6 +72,7 @@ import com.example.ui.viewmodel.AiGeneratorUiState
 fun AiGeneratorScreen(
     uiState: AiGeneratorUiState,
     isOnline: Boolean,
+    aiProviderType: AiProviderType,
     onUpdateSourceText: (String) -> Unit,
     onUpdateUniversity: (UniversityCode) -> Unit,
     onUpdateUnit: (String) -> Unit,
@@ -157,6 +159,39 @@ fun AiGeneratorScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            if (aiProviderType != AiProviderType.GEMINI_OPTIONAL) {
+                item {
+                    GlassCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 720.dp),
+                        containerColor = ext.infoContainer,
+                        borderColor = ext.info.copy(alpha = 0.35f)
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = if (aiProviderType == AiProviderType.OPENROUTER) {
+                                    "Optional AI: OpenRouter (Not Configured)"
+                                } else {
+                                    "Optional AI: Off (Local-Only Mode)"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = ext.info
+                            )
+                            Text(
+                                text = if (aiProviderType == AiProviderType.OPENROUTER) {
+                                    "Architecture is ready for future OpenRouter API integration with zero embedded API keys. You can still add and practice questions manually."
+                                } else {
+                                    "AI generation is optional and never blocks the app. Enable a provider in Settings or use Add Question Manually below."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+
             if (uiState.errorMessage != null) {
                 item {
                     GlassCard(
@@ -330,7 +365,7 @@ fun AiGeneratorScreen(
                             ) {
                                 CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.5.dp)
                                 Column {
-                                    Text("Gemini AI is drafting MCQs...", style = MaterialTheme.typography.titleSmall)
+                                    Text("AI provider is drafting MCQs...", style = MaterialTheme.typography.titleSmall)
                                     Text("Checking distractor categories and factual support.", style = MaterialTheme.typography.bodySmall, color = ext.mutedText)
                                 }
                             }

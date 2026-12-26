@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
@@ -30,34 +29,23 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModelStore
-import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.AppContainer
-import com.example.data.model.AppThemeMode
 import com.example.data.model.QuestionOrigin
 import com.example.ui.screens.AiGeneratorScreen
-import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ExamScreen
 import com.example.ui.screens.HistoryAndAnalyticsScreen
 import com.example.ui.screens.HomeScreen
@@ -67,7 +55,6 @@ import com.example.ui.screens.QuestionBankScreen
 import com.example.ui.screens.ResultScreen
 import com.example.ui.screens.ScannerScreen
 import com.example.ui.screens.SettingsScreen
-import com.example.ui.screens.signOutGoogle
 import com.example.ui.theme.TestYourselfTheme
 import com.example.ui.viewmodel.AiGeneratorViewModel
 import com.example.ui.viewmodel.AppViewModelFactory
@@ -75,10 +62,6 @@ import com.example.ui.viewmodel.MainViewModel
 import com.example.ui.viewmodel.MockTestViewModel
 import com.example.ui.viewmodel.QuestionBankViewModel
 import com.example.ui.viewmodel.ScannerViewModel
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
-import kotlinx.coroutines.launch
 
 private data class TopLevelNavItem(
     val route: String,
@@ -97,59 +80,6 @@ private val topLevelItems = listOf(
 
 @Composable
 fun TestYourselfApp(container: AppContainer) {
-    val auth = remember { Firebase.auth }
-    var currentUid by remember {
-        val initial = auth.currentUser?.uid
-        container.setActiveUserUid(initial)
-        mutableStateOf(initial)
-    }
-    val signedOutThemeMode by container.themePreferences.observeThemeMode(null)
-        .collectAsStateWithLifecycle(initialValue = AppThemeMode.BLACK_WHITE)
-
-    DisposableEffect(auth) {
-        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-            val nextUid = firebaseAuth.currentUser?.uid
-            container.setActiveUserUid(nextUid)
-            currentUid = nextUid
-        }
-        auth.addAuthStateListener(listener)
-        onDispose { auth.removeAuthStateListener(listener) }
-    }
-
-    val activeUid = currentUid
-    if (activeUid == null) {
-        TestYourselfTheme(themeMode = signedOutThemeMode) {
-            AuthScreen(
-                onSignedIn = {
-                    val nextUid = auth.currentUser?.uid
-                    container.setActiveUserUid(nextUid)
-                    currentUid = nextUid
-                }
-            )
-        }
-        return
-    }
-
-    key(activeUid) {
-        val accountStoreOwner = remember(activeUid) {
-            object : ViewModelStoreOwner {
-                override val viewModelStore = ViewModelStore()
-            }
-        }
-        DisposableEffect(accountStoreOwner) {
-            onDispose { accountStoreOwner.viewModelStore.clear() }
-        }
-        CompositionLocalProvider(LocalViewModelStoreOwner provides accountStoreOwner) {
-            AuthenticatedTestYourselfApp(container = container, currentUid = activeUid)
-        }
-    }
-}
-
-@Composable
-private fun AuthenticatedTestYourselfApp(
-    container: AppContainer,
-    currentUid: String
-) {
     val factory = remember(container) { AppViewModelFactory(container) }
     val mainVm: MainViewModel = viewModel(factory = factory)
     val scannerVm: ScannerViewModel = viewModel(factory = factory)
@@ -157,15 +87,12 @@ private fun AuthenticatedTestYourselfApp(
     val bankVm: QuestionBankViewModel = viewModel(factory = factory)
     val mockVm: MockTestViewModel = viewModel(factory = factory)
 
-    LaunchedEffect(currentUid) {
-        mainVm.startCloudSyncForUser(currentUid)
-    }
-
     val themeMode by mainVm.themeMode.collectAsStateWithLifecycle()
     val syncLauncherIcon by mainVm.syncLauncherIcon.collectAsStateWithLifecycle()
     val lastBackupAt by mainVm.lastBackupAt.collectAsStateWithLifecycle()
+    val aiProviderType by mainVm.aiProviderType.collectAsStateWithLifecycle()
     val isOnline by mainVm.isOnline.collectAsStateWithLifecycle()
-    val cloudSyncState by mainVm.cloudSyncState.collectAsStateWithLifecycle()
+    val sharedSyncState by mainVm.sharedSyncState.collectAsStateWithLifecycle()
     val approvedCount by mainVm.approvedCount.collectAsStateWithLifecycle()
     val authenticPastCount by mainVm.authenticPastCount.collectAsStateWithLifecycle()
     val bookmarkCount by mainVm.bookmarkCount.collectAsStateWithLifecycle()
@@ -175,7 +102,6 @@ private fun AuthenticatedTestYourselfApp(
     val archiveStatuses by mainVm.archiveStatuses.collectAsStateWithLifecycle()
     val activeDraft by mainVm.activeDraft.collectAsStateWithLifecycle()
     val statusMessage by mainVm.statusMessage.collectAsStateWithLifecycle()
-    val coroutineScope = rememberCoroutineScope()
 
     val scannerState by scannerVm.uiState.collectAsStateWithLifecycle()
     val aiState by aiVm.uiState.collectAsStateWithLifecycle()
@@ -331,6 +257,7 @@ private fun AuthenticatedTestYourselfApp(
                             ScannerScreen(
                                 uiState = scannerState,
                                 isOnline = isOnline,
+                                aiProviderType = aiProviderType,
                                 onAddPages = scannerVm::addPages,
                                 onRemovePage = scannerVm::removePage,
                                 onRotatePage = scannerVm::rotatePage,
@@ -351,6 +278,7 @@ private fun AuthenticatedTestYourselfApp(
                             AiGeneratorScreen(
                                 uiState = aiState,
                                 isOnline = isOnline,
+                                aiProviderType = aiProviderType,
                                 onUpdateSourceText = aiVm::updateSourceText,
                                 onUpdateUniversity = aiVm::updateUniversity,
                                 onUpdateUnit = aiVm::updateUnit,
@@ -529,23 +457,17 @@ private fun AuthenticatedTestYourselfApp(
                             SettingsScreen(
                                 themeMode = themeMode,
                                 syncLauncherIcon = syncLauncherIcon,
+                                aiProviderType = aiProviderType,
                                 isOnline = isOnline,
                                 approvedCount = approvedCount,
                                 lastBackupAt = lastBackupAt,
-                                cloudSyncState = cloudSyncState,
+                                sharedSyncState = sharedSyncState,
                                 onSelectTheme = mainVm::selectTheme,
                                 onSetSyncLauncherIcon = mainVm::setSyncLauncherIcon,
+                                onSelectAiProvider = mainVm::selectAiProvider,
                                 onExportBackup = { uri -> mainVm.exportBackup(context, uri) },
                                 onImportBackup = { uri -> mainVm.importBackup(context, uri) },
-                                onSyncNow = mainVm::syncNow,
-                                onClaimLegacyData = mainVm::claimLegacyData,
-                                onSignOut = {
-                                    mainVm.stopCloudSync()
-                                    container.setActiveUserUid(null)
-                                    coroutineScope.launch {
-                                        signOutGoogle(context)
-                                    }
-                                },
+                                onSyncSharedQuestions = { mainVm.syncSharedQuestions(manual = true) },
                                 contentPadding = innerPadding
                             )
                         }

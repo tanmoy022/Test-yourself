@@ -7,10 +7,11 @@ import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.BackupManager
+import com.example.data.ai.AiProviderType
 import com.example.data.local.DraftExamSessionEntity
 import com.example.data.local.LEGACY_OWNER_UID
+import com.example.data.local.LOCAL_OWNER_UID
 import com.example.data.local.QuestionEntity
-import com.example.data.local.SyncOutboxEntity
 import com.example.data.local.TestAttemptEntity
 import com.example.data.local.TestYourselfDatabase
 import com.example.data.local.ThemePreferences
@@ -19,13 +20,11 @@ import com.example.data.model.QuestionOrigin
 import com.example.data.model.ReviewStatus
 import com.example.data.model.UniversityCode
 import com.example.data.model.VerificationStatus
-import com.example.data.remote.CloudQuestionDoc
-import com.example.data.remote.CloudTestAttemptDoc
-import com.example.data.remote.SnapshotBatch
+import com.example.data.remote.SharedQuestionDoc
+import com.example.data.repository.ExamRepository
 import com.example.data.repository.QuestionRepository
 import com.example.data.repository.QuestionSaveOutcome
 import com.example.data.repository.TestHistoryRepository
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -47,9 +46,6 @@ class AccountIsolationAndSyncTest {
     private lateinit var context: Context
     private lateinit var db: TestYourselfDatabase
 
-    private val uidA = "account_alpha_uid"
-    private val uidB = "account_beta_uid"
-
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
@@ -64,7 +60,7 @@ class AccountIsolationAndSyncTest {
     }
 
     private fun sampleQuestion(
-        ownerUid: String,
+        ownerUid: String = LOCAL_OWNER_UID,
         text: String,
         optA: String = "Alpha",
         optB: String = "Beta",
@@ -72,6 +68,7 @@ class AccountIsolationAndSyncTest {
         optD: String = "Delta",
         originalNumber: Int? = null,
         isBookmarked: Boolean = false,
+        handwrittenNote: String = "",
         localDirty: Boolean = false,
         isDeleted: Boolean = false
     ): QuestionEntity {
@@ -90,33 +87,32 @@ class AccountIsolationAndSyncTest {
             unit = "B Unit",
             subject = "Physics",
             topic = "Mechanics",
-            examCycle = "2025-26",
+            examCycle = "2024-25",
             originalNumber = originalNumber,
             questionType = "MCQ",
-            origin = QuestionOrigin.AI_GENERATED.name,
+            origin = QuestionOrigin.USER_CREATED.name,
             verificationStatus = VerificationStatus.VERIFIED.name,
             reviewStatus = ReviewStatus.APPROVED.name,
-            sourceName = "Unit Test",
+            sourceName = "Local Entry",
             isBookmarked = isBookmarked,
+            handwrittenNote = handwrittenNote,
             isDeleted = isDeleted,
             localDirty = localDirty
         )
     }
 
     private fun sampleAttempt(
-        ownerUid: String,
+        ownerUid: String = LOCAL_OWNER_UID,
         title: String,
         submittedAt: Long = 1760000001000L,
-        ruleId: String = "cu_b_2025_26",
-        localDirty: Boolean = false,
-        isDeleted: Boolean = false
+        ruleId: String = "cu_b_2024_25"
     ) = TestAttemptEntity(
         ownerUid = ownerUid,
         title = title,
         ruleId = ruleId,
         university = "CU",
         unit = "B Unit",
-        examCycle = "2025-26",
+        examCycle = "2024-25",
         sourceMode = "MIXED_LABELED",
         totalQuestions = 1,
         maxPossibleMarks = 1.0,
@@ -137,14 +133,12 @@ class AccountIsolationAndSyncTest {
         topicBreakdownJson = "[]",
         questionSnapshotsJson = "[]",
         submittedAt = submittedAt,
-        updatedAt = submittedAt,
-        isDeleted = isDeleted,
-        localDirty = localDirty
+        updatedAt = submittedAt
     )
 
     @Test
-    fun `room MIGRATION_1_2 preserves legacy questions attempts and draft under LEGACY_OWNER_UID`() {
-        val dbName = "migration_v1_to_v2_test.db"
+    fun `room MIGRATION_1_2 preserves legacy rows and consolidates cleanly into LOCAL_OWNER_UID`() = runBlocking {
+        val dbName = "migration_local_only_test.db"
         context.deleteDatabase(dbName)
         val helper = FrameworkSQLiteOpenHelperFactory().create(
             SupportSQLiteOpenHelper.Configuration.builder(context)
@@ -267,193 +261,168 @@ class AccountIsolationAndSyncTest {
         val rawDb = helper.writableDatabase
         TestYourselfDatabase.MIGRATION_1_2.migrate(rawDb)
 
-        rawDb.query("SELECT ownerUid, contentHash, isDeleted, localDirty, originalNumber FROM questions").use { c ->
+        rawDb.query("SELECT ownerUid, contentHash, originalNumber FROM questions").use { c ->
             assertTrue(c.moveToFirst())
             assertEquals(LEGACY_OWNER_UID, c.getString(0))
             assertEquals("hash_legacy_1", c.getString(1))
-            assertEquals(0, c.getInt(2))
-            assertEquals(1, c.getInt(3))
-            assertEquals(7, c.getInt(4))
-        }
-        rawDb.query("SELECT ownerUid, title, updatedAt, isDeleted, localDirty FROM test_attempts").use { c ->
-            assertTrue(c.moveToFirst())
-            assertEquals(LEGACY_OWNER_UID, c.getString(0))
-            assertEquals("Legacy Mock", c.getString(1))
-            assertEquals(5000L, c.getLong(2))
-            assertEquals(0, c.getInt(3))
-            assertEquals(1, c.getInt(4))
-        }
-        rawDb.query("SELECT ownerUid, title FROM active_exam_draft").use { c ->
-            assertTrue(c.moveToFirst())
-            assertEquals(LEGACY_OWNER_UID, c.getString(0))
-            assertEquals("Legacy Draft", c.getString(1))
-        }
-        // Verify sync_outbox table exists
-        rawDb.execSQL(
-            "INSERT INTO sync_outbox (ownerUid, entityType, entityKey, operation, payloadJson, createdAt, retryCount, lastError) " +
-                "VALUES ('$uidA', 'QUESTION', 'hash_1', 'UPSERT', '{}', 1000, 0, NULL)"
-        )
-        rawDb.query("SELECT COUNT(*) FROM sync_outbox").use { c ->
-            assertTrue(c.moveToFirst())
-            assertEquals(1, c.getInt(0))
+            assertEquals(7, c.getInt(2))
         }
         rawDb.close()
         helper.close()
         context.deleteDatabase(dbName)
+        Unit
     }
 
     @Test
-    fun `questions attempts and drafts are strictly isolated per UID including identical contentHash`() = runBlocking {
-        val qA = sampleQuestion(uidA, "Same question?")
-        val qB = sampleQuestion(uidB, "Same question?")
-        assertEquals(qA.contentHash, qB.contentHash)
+    fun `consolidateLegacyLocalRows adopts prior single-device data without duplicate collisions`() = runBlocking {
+        val qRepo = QuestionRepository(db.questionDao(), db.archiveDao())
+        val hRepo = TestHistoryRepository(db.testAttemptDao())
+        val eRepo = ExamRepository(db.examRuleDao(), db.archiveDao(), db.draftSessionDao())
 
-        assertTrue(db.questionDao().insertIgnore(qA) > 0L)
-        assertTrue(db.questionDao().insertIgnore(qB) > 0L)
-
-        assertEquals(1, db.questionDao().getActiveSnapshotForUser(uidA).size)
-        assertEquals(1, db.questionDao().getActiveSnapshotForUser(uidB).size)
-        assertEquals(0, db.questionDao().getActiveSnapshotForUser("other_uid").size)
-
-        db.testAttemptDao().insert(sampleAttempt(uidA, "Alice Attempt", submittedAt = 1000L))
-        db.testAttemptDao().insert(sampleAttempt(uidB, "Bob Attempt", submittedAt = 2000L))
-        assertEquals("Alice Attempt", db.testAttemptDao().getActiveSnapshotForUser(uidA).single().title)
-        assertEquals("Bob Attempt", db.testAttemptDao().getActiveSnapshotForUser(uidB).single().title)
-
+        db.questionDao().insertIgnore(sampleQuestion(ownerUid = "old_uid_123", text = "Unique Prior Question?"))
+        db.questionDao().insertIgnore(sampleQuestion(ownerUid = LEGACY_OWNER_UID, text = "Shared Duplicate Question?"))
+        db.questionDao().insertIgnore(sampleQuestion(ownerUid = LOCAL_OWNER_UID, text = "Shared Duplicate Question?", isBookmarked = true))
+        db.testAttemptDao().insert(sampleAttempt(ownerUid = "old_uid_123", title = "Prior Mock", submittedAt = 999L))
         db.draftSessionDao().saveDraft(
-            DraftExamSessionEntity(uidA, "Alice Draft", "r1", "MIXED", "[1]", "{}", "[]", 0, 60, 60)
+            DraftExamSessionEntity("old_uid_123", "Saved Draft", "r1", "MIXED", "[1]", "{}", "[]", 0, 45, 60)
         )
-        db.draftSessionDao().saveDraft(
-            DraftExamSessionEntity(uidB, "Bob Draft", "r2", "MIXED", "[2]", "{}", "[]", 0, 120, 120)
+
+        val movedQ = qRepo.consolidateLegacyLocalRows()
+        val movedA = hRepo.consolidateLegacyLocalAttempts()
+        eRepo.consolidateLegacyLocalDraft()
+
+        assertEquals(1, movedQ)
+        assertEquals(1, movedA)
+        val localQs = qRepo.getAllSnapshot()
+        assertEquals(2, localQs.size)
+        assertTrue(localQs.first { it.questionText == "Shared Duplicate Question?" }.isBookmarked)
+        assertEquals("Prior Mock", hRepo.getAllSnapshot().single().title)
+        assertEquals("Saved Draft", eRepo.getDraft()?.title)
+    }
+
+    @Test
+    fun `mergeSharedQuestions preserves local bookmarks, notes, tombstones, and user-created questions`() = runBlocking {
+        val repo = QuestionRepository(db.questionDao(), db.archiveDao())
+
+        val userCreated = sampleQuestion(text = "My Private Custom Question?")
+        val existingShared = sampleQuestion(
+            text = "Shared Question 1?",
+            isBookmarked = true,
+            handwrittenNote = "My personal note",
+            localDirty = false
         )
-        assertEquals("Alice Draft", db.draftSessionDao().getDraftForUser(uidA)?.title)
-        assertEquals("Bob Draft", db.draftSessionDao().getDraftForUser(uidB)?.title)
-        db.draftSessionDao().clearDraftForUser(uidA)
-        assertNull(db.draftSessionDao().getDraftForUser(uidA))
-        assertNotNull(db.draftSessionDao().getDraftForUser(uidB))
-    }
-
-    @Test
-    fun `tombstones prevent resurrection and remote delete only reconciles authoritative snapshots`() = runBlocking {
-        val activeUid = MutableStateFlow<String?>(uidA)
-        val repo = QuestionRepository(db.questionDao(), db.archiveDao(), activeUid, syncCoordinator = null)
-
-        val localDeleted = sampleQuestion(uidA, "Deleted locally?", isDeleted = true, localDirty = true)
-        val localClean = sampleQuestion(uidA, "Clean synced?", isDeleted = false, localDirty = false)
-        val localDirtyEdit = sampleQuestion(uidA, "Edited locally?", isBookmarked = true, localDirty = true)
-        db.questionDao().insertIgnore(localDeleted)
-        db.questionDao().insertIgnore(localClean)
-        db.questionDao().insertIgnore(localDirtyEdit)
-
-        val remoteDeletedDoc = CloudQuestionDoc.fromRoom(localDeleted.copy(isDeleted = false), uidA)
-        val remoteStaleDirtyDoc = CloudQuestionDoc.fromRoom(localDirtyEdit.copy(isBookmarked = false), uidA)
-
-        // 1) Cache snapshot must NOT delete localClean even though localClean is omitted from remote list
-        repo.mergeRemoteQuestions(uidA, SnapshotBatch(listOf(remoteDeletedDoc, remoteStaleDirtyDoc), isFromCache = true))
-        val afterCache = db.questionDao().getActiveSnapshotForUser(uidA).associateBy { it.contentHash }
-        assertFalse("Tombstoned record must not resurrect", afterCache.containsKey(localDeleted.contentHash))
-        assertTrue("Cache snapshot must not remotely delete clean row", afterCache.containsKey(localClean.contentHash))
-        assertTrue("Dirty local bookmark must not be overwritten", afterCache[localDirtyEdit.contentHash]?.isBookmarked == true)
-
-        // 2) Authoritative server snapshot (!isFromCache) deletes localClean, still keeps tombstone & dirty edit
-        repo.mergeRemoteQuestions(uidA, SnapshotBatch(listOf(remoteDeletedDoc, remoteStaleDirtyDoc), isFromCache = false))
-        val afterServer = db.questionDao().getActiveSnapshotForUser(uidA).associateBy { it.contentHash }
-        assertFalse("Tombstoned record must still not resurrect", afterServer.containsKey(localDeleted.contentHash))
-        assertFalse("Clean row missing from server snapshot must be removed", afterServer.containsKey(localClean.contentHash))
-        assertTrue("Dirty local edit must survive server snapshot", afterServer[localDirtyEdit.contentHash]?.isBookmarked == true)
-    }
-
-    @Test
-    fun `updateQuestion handles duplicate conflict safely and replaces tombstoned target hash`() = runBlocking {
-        val activeUid = MutableStateFlow<String?>(uidA)
-        val repo = QuestionRepository(db.questionDao(), db.archiveDao(), activeUid, syncCoordinator = null)
-
-        val q1 = sampleQuestion(uidA, "Question One?")
-        val q2 = sampleQuestion(uidA, "Question Two?")
-        val qTombstoned = sampleQuestion(uidA, "Question Tombstoned?", isDeleted = true, localDirty = true)
-        val id1 = db.questionDao().insertIgnore(q1)
-        db.questionDao().insertIgnore(q2)
-        db.questionDao().insertIgnore(qTombstoned)
-
-        // Colliding with active q2 returns DuplicateConflict without losing q1
-        val conflict = repo.updateQuestion(q1.copy(id = id1, questionText = q2.questionText), uidOverride = uidA)
-        assertTrue(conflict is QuestionSaveOutcome.DuplicateConflict)
-        assertNotNull(db.questionDao().findByHashForUser(uidA, q1.contentHash))
-
-        // Updating q1 to match a tombstoned hash succeeds cleanly and tombstones the old hash
-        val replaced = repo.updateQuestion(q1.copy(id = id1, questionText = qTombstoned.questionText), uidOverride = uidA)
-        assertTrue(replaced is QuestionSaveOutcome.Saved)
-        val oldRow = db.questionDao().findByHashForUser(uidA, q1.contentHash)
-        val newRow = db.questionDao().findByHashForUser(uidA, qTombstoned.contentHash)
-        assertTrue("Old hash must be tombstoned after hash change", oldRow?.isDeleted == true)
-        assertTrue("New target hash must be active", newRow?.isDeleted == false)
-    }
-
-    @Test
-    fun `mergeRemoteAttempts updates renamed title on clean row and preserves dirty row and tombstone`() = runBlocking {
-        val activeUid = MutableStateFlow<String?>(uidA)
-        val repo = TestHistoryRepository(db.testAttemptDao(), activeUid, syncCoordinator = null)
-
-        val clean = sampleAttempt(uidA, "Old Title", submittedAt = 100L, ruleId = "r1", localDirty = false)
-        val dirty = sampleAttempt(uidA, "Local Unsynced Title", submittedAt = 200L, ruleId = "r2", localDirty = true)
-        val deleted = sampleAttempt(uidA, "Deleted Title", submittedAt = 300L, ruleId = "r3", isDeleted = true, localDirty = true)
-        db.testAttemptDao().insert(clean)
-        db.testAttemptDao().insert(dirty)
-        db.testAttemptDao().insert(deleted)
+        val locallyDeletedShared = sampleQuestion(
+            text = "Shared Question Hidden?",
+            isDeleted = true,
+            localDirty = true
+        )
+        db.questionDao().insertIgnore(userCreated)
+        db.questionDao().insertIgnore(existingShared)
+        db.questionDao().insertIgnore(locallyDeletedShared)
 
         val remote = listOf(
-            CloudTestAttemptDoc.fromRoom(clean.copy(title = "Renamed Remotely"), uidA),
-            CloudTestAttemptDoc.fromRoom(dirty.copy(title = "Stale Remote Title"), uidA),
-            CloudTestAttemptDoc.fromRoom(deleted.copy(isDeleted = false), uidA)
+            SharedQuestionDoc(
+                contentHash = existingShared.contentHash,
+                questionText = existingShared.questionText,
+                optionA = existingShared.optionA,
+                optionB = existingShared.optionB,
+                optionC = existingShared.optionC,
+                optionD = existingShared.optionD,
+                correctOption = "A",
+                explanation = "Updated official explanation.",
+                university = "CU",
+                unit = "B Unit",
+                subject = "Physics",
+                examCycle = "2024-25",
+                origin = QuestionOrigin.AUTHENTIC_PAST.name,
+                verificationStatus = VerificationStatus.VERIFIED.name,
+                reviewStatus = ReviewStatus.APPROVED.name,
+                sourceUrl = "https://admission.cu.ac.bd",
+                sourceName = "CU Booklet",
+                sourceYear = "2024"
+            ),
+            SharedQuestionDoc(
+                contentHash = locallyDeletedShared.contentHash,
+                questionText = locallyDeletedShared.questionText,
+                optionA = locallyDeletedShared.optionA,
+                optionB = locallyDeletedShared.optionB,
+                optionC = locallyDeletedShared.optionC,
+                optionD = locallyDeletedShared.optionD,
+                correctOption = "A",
+                university = "GST",
+                unit = "A Unit",
+                subject = "Chemistry",
+                origin = QuestionOrigin.AUTHENTIC_PAST.name,
+                verificationStatus = VerificationStatus.VERIFIED.name,
+                reviewStatus = ReviewStatus.APPROVED.name
+            ),
+            SharedQuestionDoc(
+                contentHash = BackupManager.buildContentHash("Brand New Shared?", "1", "2", "3", "4"),
+                questionText = "Brand New Shared?",
+                optionA = "1",
+                optionB = "2",
+                optionC = "3",
+                optionD = "4",
+                correctOption = "B",
+                university = "GST",
+                unit = "B Unit",
+                subject = "English",
+                examCycle = "2025-26",
+                origin = QuestionOrigin.AUTHENTIC_PAST.name,
+                verificationStatus = VerificationStatus.VERIFIED.name,
+                reviewStatus = ReviewStatus.APPROVED.name,
+                sourceUrl = "https://gstadmission.ac.bd"
+            )
         )
-        repo.mergeRemoteAttempts(uidA, SnapshotBatch(remote, isFromCache = false))
 
-        val rows = db.testAttemptDao().getActiveSnapshotForUser(uidA).associateBy { it.submittedAt }
-        assertEquals("Renamed Remotely", rows[100L]?.title)
-        assertEquals("Local Unsynced Title", rows[200L]?.title)
-        assertFalse("Deleted attempt must not resurrect", rows.containsKey(300L))
+        val result = repo.mergeSharedQuestions(remote)
+        assertEquals(1, result.addedCount)
+        assertEquals(1, result.updatedCount)
+        assertEquals(1, result.skippedCount)
+
+        val all = repo.getAllSnapshot().associateBy { it.questionText }
+        assertTrue("User-created question must remain", all.containsKey("My Private Custom Question?"))
+        assertFalse("Deleted shared question must stay hidden", all.containsKey("Shared Question Hidden?"))
+        assertTrue("New shared question must be added", all.containsKey("Brand New Shared?"))
+
+        val updated = all["Shared Question 1?"]
+        assertNotNull(updated)
+        assertTrue("Bookmark must be preserved", updated!!.isBookmarked)
+        assertEquals("My personal note", updated.handwrittenNote)
+        assertEquals("Updated official explanation.", updated.explanation)
+        assertEquals("https://admission.cu.ac.bd", updated.sourceUrl)
     }
 
     @Test
-    fun `legacy records are isolated until explicitly reassigned and outbox upserts dedupe by key`() = runBlocking {
-        db.questionDao().insertIgnore(sampleQuestion(LEGACY_OWNER_UID, "Legacy Q1?"))
-        assertEquals(0, db.questionDao().countByOwner(uidA))
-        assertEquals(1, db.questionDao().countByOwner(LEGACY_OWNER_UID))
+    fun `updateQuestion handles duplicate conflict safely without losing original`() = runBlocking {
+        val repo = QuestionRepository(db.questionDao(), db.archiveDao())
+        val q1 = sampleQuestion(text = "Question One?")
+        val q2 = sampleQuestion(text = "Question Two?")
+        val id1 = db.questionDao().insertIgnore(q1)
+        db.questionDao().insertIgnore(q2)
 
-        // Reassign once to uidA
-        db.questionDao().reassignOwner(LEGACY_OWNER_UID, uidA)
-        assertEquals(0, db.questionDao().countByOwner(LEGACY_OWNER_UID))
-        assertEquals(1, db.questionDao().countByOwner(uidA))
-        assertTrue(db.questionDao().getActiveSnapshotForUser(uidA).single().localDirty)
-
-        // Outbox deduplicates by (ownerUid, entityType, entityKey)
-        db.syncOutboxDao().upsert(SyncOutboxEntity(ownerUid = uidA, entityType = "QUESTION", entityKey = "k1", operation = "UPSERT", payloadJson = "{\"v\":1}", createdAt = 1L))
-        db.syncOutboxDao().upsert(SyncOutboxEntity(ownerUid = uidA, entityType = "QUESTION", entityKey = "k1", operation = "DELETE", payloadJson = "{\"v\":2}", createdAt = 2L))
-        val pending = db.syncOutboxDao().getPendingForUser(uidA)
-        assertEquals(1, pending.size)
-        assertEquals("DELETE", pending.single().operation)
+        val conflict = repo.updateQuestion(q1.copy(id = id1, questionText = q2.questionText))
+        assertTrue(conflict is QuestionSaveOutcome.DuplicateConflict)
+        assertNotNull(db.questionDao().findByHashForUser(LOCAL_OWNER_UID, q1.contentHash))
     }
 
     @Test
-    fun `ThemePreferences isolates settings per UID and protects dirty local choice from remote overwrite`() = runBlocking {
+    fun `ThemePreferences stores local theme, shared sync metadata, and optional AI provider`() = runBlocking {
         val prefs = ThemePreferences(context)
-        val u1 = "prefs_iso_user_1"
-        val u2 = "prefs_iso_user_2"
+        prefs.setThemeMode(AppThemeMode.BLACK_LAVENDER)
+        prefs.setSyncLauncherIcon(false)
+        prefs.setAiProviderType(AiProviderType.OPENROUTER)
+        prefs.recordSharedSyncSuccess(1760000000000L, "Updated shared bank: 2 new, 0 updated (2 checked).")
 
-        prefs.setThemeMode(u1, AppThemeMode.DARK_BABY_PINK, markDirty = true)
-        prefs.setThemeMode(u2, AppThemeMode.BLACK_LAVENDER, markDirty = false)
+        val snap = prefs.getSnapshot()
+        assertEquals(AppThemeMode.BLACK_LAVENDER, snap.themeMode)
+        assertFalse(snap.syncLauncherIcon)
+        assertEquals(AiProviderType.OPENROUTER, snap.aiProviderType)
+        assertEquals(1760000000000L, snap.lastSharedSyncAt)
+        assertNull(snap.lastSharedSyncError)
+        assertTrue(snap.lastSharedSyncSummary.contains("2 new"))
 
-        assertEquals(AppThemeMode.DARK_BABY_PINK, prefs.observeThemeMode(u1).first())
-        assertEquals(AppThemeMode.BLACK_LAVENDER, prefs.observeThemeMode(u2).first())
-        assertEquals(AppThemeMode.BLACK_WHITE, prefs.observeThemeMode(null).first())
-
-        // Remote snapshot cannot overwrite u1 while localDirty == true
-        prefs.applyRemoteSettings(u1, AppThemeMode.BLACK_WHITE, syncLauncherIcon = false, lastBackupAt = 500L)
-        assertEquals(AppThemeMode.DARK_BABY_PINK, prefs.observeThemeMode(u1).first())
-
-        // Once marked clean, remote snapshot applies
-        prefs.markSettingsClean(u1)
-        prefs.applyRemoteSettings(u1, AppThemeMode.BLACK_WHITE, syncLauncherIcon = false, lastBackupAt = 500L)
-        assertEquals(AppThemeMode.BLACK_WHITE, prefs.observeThemeMode(u1).first())
+        prefs.recordSharedSyncError("Offline mode")
+        assertEquals("Offline mode", prefs.lastSharedSyncError.first())
     }
 }

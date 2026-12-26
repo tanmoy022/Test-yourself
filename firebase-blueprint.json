@@ -1,32 +1,12 @@
 {
   "entities": {
-    "UserProfileSettings": {
-      "title": "UserProfileSettings",
-      "description": "Authenticated student profile and synchronized app preferences (theme, launcher icon sync, backup timestamp).",
+    "SharedQuestion": {
+      "title": "SharedQuestion",
+      "description": "Centrally curated, read-only verified admission question published by authorized administrators. Users download these without signing in; personal bookmarks, attempts, results, and settings stay strictly local on each device.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
-        "displayName": { "type": "string", "description": "Google account display name." },
-        "themeMode": {
-          "type": "string",
-          "enum": ["black_white", "black_lavender", "dark_baby_pink"],
-          "description": "Synchronized active dark theme key."
-        },
-        "syncLauncherIcon": { "type": "boolean", "description": "Whether launcher icon follows theme selection." },
-        "lastBackupAt": { "type": "integer", "description": "Epoch milliseconds of last manual JSON backup export." },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server last update timestamp." }
-      },
-      "required": ["userId", "displayName", "themeMode", "syncLauncherIcon", "lastBackupAt", "createdAt", "updatedAt"]
-    },
-    "CloudQuestion": {
-      "title": "CloudQuestion",
-      "description": "User-scoped Question Bank record covering approved AI-generated MCQs, authentic past-year questions, OCR/scanned items, manual entries, and bookmark state.",
-      "type": "object",
-      "properties": {
-        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
         "contentHash": { "type": "string", "description": "Deterministic SHA-256 hash used for deduplication and document ID." },
-        "questionText": { "type": "string" },
+        "questionText": { "type": "string", "description": "Original verified wording of the question stem." },
         "optionA": { "type": "string" },
         "optionB": { "type": "string" },
         "optionC": { "type": "string" },
@@ -38,7 +18,8 @@
         "subject": { "type": "string" },
         "topic": { "type": "string" },
         "examCycle": { "type": "string" },
-        "originalNumber": { "type": "integer", "description": "Optional question number in authentic past booklet." },
+        "admissionYear": { "type": "string", "description": "Admission exam year (e.g., 2024 or 2024-25)." },
+        "originalNumber": { "type": "integer", "description": "Optional question number from the original official booklet." },
         "questionType": { "type": "string" },
         "origin": {
           "type": "string",
@@ -56,13 +37,10 @@
         "sourceUrl": { "type": "string" },
         "sourceYear": { "type": "string" },
         "verificationNote": { "type": "string" },
-        "handwrittenNote": { "type": "string" },
-        "bookmarked": { "type": "boolean" },
-        "createdAt": { "type": "string", "format": "date-time" },
+        "publishedAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "userId",
         "contentHash",
         "questionText",
         "optionA",
@@ -79,94 +57,18 @@
         "questionType",
         "origin",
         "verificationStatus",
-        "reviewStatus",
         "sourceName",
         "sourceUrl",
         "sourceYear",
         "verificationNote",
-        "handwrittenNote",
-        "bookmarked",
-        "createdAt",
-        "updatedAt"
-      ]
-    },
-    "CloudTestAttempt": {
-      "title": "CloudTestAttempt",
-      "description": "Completed mock exam attempt with full scored results, subject/topic breakdowns, and per-question review snapshots.",
-      "type": "object",
-      "properties": {
-        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
-        "title": { "type": "string" },
-        "ruleId": { "type": "string" },
-        "university": { "type": "string", "enum": ["CU", "GST", "GENERAL"] },
-        "unit": { "type": "string" },
-        "examCycle": { "type": "string" },
-        "sourceMode": { "type": "string" },
-        "totalQuestions": { "type": "integer" },
-        "maxPossibleMarks": { "type": "number" },
-        "obtainedMarks": { "type": "number" },
-        "positiveMarks": { "type": "number" },
-        "negativePenalty": { "type": "number" },
-        "correctCount": { "type": "integer" },
-        "wrongCount": { "type": "integer" },
-        "unansweredCount": { "type": "integer" },
-        "accuracyPercent": { "type": "number" },
-        "durationAllowedSeconds": { "type": "integer" },
-        "timeTakenSeconds": { "type": "integer" },
-        "passedOverall": { "type": "boolean" },
-        "marksPerCorrectUsed": { "type": "number" },
-        "negativePerWrongUsed": { "type": "number" },
-        "autoSubmitted": { "type": "boolean" },
-        "subjectBreakdown": { "type": "array", "items": { "type": "object" } },
-        "topicBreakdown": { "type": "array", "items": { "type": "object" } },
-        "questionSnapshots": { "type": "array", "items": { "type": "object" } },
-        "submittedAtMs": { "type": "integer" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": [
-        "userId",
-        "title",
-        "ruleId",
-        "university",
-        "unit",
-        "examCycle",
-        "sourceMode",
-        "totalQuestions",
-        "maxPossibleMarks",
-        "obtainedMarks",
-        "positiveMarks",
-        "negativePenalty",
-        "correctCount",
-        "wrongCount",
-        "unansweredCount",
-        "accuracyPercent",
-        "durationAllowedSeconds",
-        "timeTakenSeconds",
-        "marksPerCorrectUsed",
-        "negativePerWrongUsed",
-        "autoSubmitted",
-        "subjectBreakdown",
-        "topicBreakdown",
-        "questionSnapshots",
-        "submittedAtMs",
-        "createdAt",
         "updatedAt"
       ]
     }
   },
   "firestore": {
-    "/users/{userId}": {
-      "schema": { "$ref": "#/entities/UserProfileSettings" },
-      "description": "User-owned profile and synchronized theme/launcher/backup preferences."
-    },
-    "/users/{userId}/questions/{questionId}": {
-      "schema": { "$ref": "#/entities/CloudQuestion" },
-      "description": "User-owned Question Bank (AI-generated approved MCQs, authentic past questions, OCR extractions, manual questions, and bookmark flags)."
-    },
-    "/users/{userId}/testAttempts/{attemptId}": {
-      "schema": { "$ref": "#/entities/CloudTestAttempt" },
-      "description": "User-owned mock test attempts, scored results, breakdowns, and review snapshots."
+    "/sharedQuestions/{questionId}": {
+      "schema": { "$ref": "#/entities/SharedQuestion" },
+      "description": "Public read-only repository of verified admission questions. Client writes are completely denied; only authorized administrators publish or update documents via Firebase Console or Admin SDK."
     }
   }
 }

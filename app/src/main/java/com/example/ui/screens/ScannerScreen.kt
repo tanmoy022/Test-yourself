@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
+import com.example.data.ai.AiProviderType
 import com.example.data.model.ScanPage
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.GlassCard
@@ -77,6 +78,7 @@ import java.io.File
 fun ScannerScreen(
     uiState: ScannerUiState,
     isOnline: Boolean,
+    aiProviderType: AiProviderType,
     onAddPages: (List<Uri>) -> Unit,
     onRemovePage: (String) -> Unit,
     onRotatePage: (String) -> Unit,
@@ -215,12 +217,17 @@ fun ScannerScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "AI Vision & Handwritten Mark Audit",
+                                text = "Optional AI Vision & Handwritten Mark Audit",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = if (isOnline) "Detects tables, circles, ticks & notes (never assumes circled = correct)" else "Offline: uses on-device ML Kit OCR only",
+                                text = when {
+                                    aiProviderType == AiProviderType.NONE -> "Off by default — ML Kit OCR works 100% offline. Configure AI in Settings if desired."
+                                    aiProviderType == AiProviderType.OPENROUTER -> "OpenRouter ready (no API key embedded). Falls back cleanly to ML Kit OCR."
+                                    !isOnline -> "Offline: uses on-device ML Kit OCR only"
+                                    else -> "Detects tables, circles, ticks & notes (never assumes circled = correct)"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = ext.mutedText
                             )

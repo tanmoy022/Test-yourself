@@ -5,6 +5,7 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 
 const val LEGACY_OWNER_UID = "__legacy__"
+const val LOCAL_OWNER_UID = "local_device"
 
 @Entity(
     tableName = "questions",

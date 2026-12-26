@@ -63,6 +63,12 @@ interface QuestionDao {
     @Query("SELECT COUNT(*) FROM questions WHERE ownerUid = :legacyUid AND isDeleted = 0")
     suspend fun countByOwner(legacyUid: String): Int
 
+    @Query("SELECT * FROM questions WHERE ownerUid != :targetUid")
+    suspend fun getRowsNotOwnedBy(targetUid: String): List<QuestionEntity>
+
+    @Query("UPDATE questions SET ownerUid = :targetUid, localDirty = 0, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun assignToLocalOwner(id: Long, targetUid: String, updatedAt: Long = System.currentTimeMillis())
+
     @Query("UPDATE questions SET ownerUid = :targetUid, localDirty = 1, updatedAt = :updatedAt WHERE ownerUid = :legacyUid")
     suspend fun reassignOwner(legacyUid: String, targetUid: String, updatedAt: Long = System.currentTimeMillis())
 
@@ -151,6 +157,12 @@ interface TestAttemptDao {
     @Query("SELECT COUNT(*) FROM test_attempts WHERE ownerUid = :legacyUid AND isDeleted = 0")
     suspend fun countByOwner(legacyUid: String): Int
 
+    @Query("SELECT * FROM test_attempts WHERE ownerUid != :targetUid")
+    suspend fun getRowsNotOwnedBy(targetUid: String): List<TestAttemptEntity>
+
+    @Query("UPDATE test_attempts SET ownerUid = :targetUid, localDirty = 0, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun assignToLocalOwner(id: Long, targetUid: String, updatedAt: Long = System.currentTimeMillis())
+
     @Query("UPDATE test_attempts SET ownerUid = :targetUid, localDirty = 1, updatedAt = :updatedAt WHERE ownerUid = :legacyUid")
     suspend fun reassignOwner(legacyUid: String, targetUid: String, updatedAt: Long = System.currentTimeMillis())
 
@@ -183,6 +195,9 @@ interface DraftSessionDao {
 
     @Query("SELECT COUNT(*) FROM active_exam_draft WHERE ownerUid = :legacyUid")
     suspend fun countByOwner(legacyUid: String): Int
+
+    @Query("SELECT * FROM active_exam_draft WHERE ownerUid != :targetUid ORDER BY updatedAt DESC LIMIT 1")
+    suspend fun getLatestDraftNotOwnedBy(targetUid: String): DraftExamSessionEntity?
 
     @Query("UPDATE active_exam_draft SET ownerUid = :targetUid WHERE ownerUid = :legacyUid")
     suspend fun reassignOwner(legacyUid: String, targetUid: String)

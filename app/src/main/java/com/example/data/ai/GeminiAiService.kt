@@ -67,7 +67,13 @@ data class VerificationResult(
  *
  * Uses zero client-side API keys (attested via Firebase App Check).
  */
-class GeminiAiService {
+class GeminiAiService : AiProvider {
+
+    override val providerType: AiProviderType = AiProviderType.GEMINI_OPTIONAL
+    override val providerName: String = "Gemini (Optional)"
+    override val isConfigured: Boolean = true
+    override val statusSummary: String =
+        "Optional Firebase AI Logic provider (requires online connection & App Check)."
 
     private val pageScanSchema = Schema.obj(
         properties = mapOf(
@@ -199,7 +205,7 @@ class GeminiAiService {
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
     }
 
-    suspend fun analyzeScannedPage(bitmap: Bitmap, mlKitRawText: String): VisionScanResult {
+    override suspend fun analyzeScannedPage(bitmap: Bitmap, mlKitRawText: String): VisionScanResult {
         val prompt = content {
             image(bitmap)
             text(
@@ -237,7 +243,7 @@ class GeminiAiService {
         )
     }
 
-    suspend fun generateMcqsFromContent(
+    override suspend fun generateMcqsFromContent(
         sourceContent: String,
         targetCount: Int,
         universityLabel: String,
@@ -316,7 +322,7 @@ class GeminiAiService {
         return drafts
     }
 
-    suspend fun verifyMcq(
+    override suspend fun verifyMcq(
         questionText: String,
         optionA: String,
         optionB: String,

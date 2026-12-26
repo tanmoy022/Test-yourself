@@ -23,9 +23,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Info
@@ -53,8 +53,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.ai.AiProviderType
 import com.example.data.model.AppThemeMode
-import com.example.data.remote.CloudSyncState
+import com.example.data.remote.SharedSyncState
 import com.example.ui.components.GlassCard
 import com.example.ui.components.NetworkStatusBadge
 import com.example.ui.theme.BWBackground
@@ -74,17 +75,17 @@ import java.util.Locale
 fun SettingsScreen(
     themeMode: AppThemeMode,
     syncLauncherIcon: Boolean,
+    aiProviderType: AiProviderType,
     isOnline: Boolean,
     approvedCount: Int,
     lastBackupAt: Long,
-    cloudSyncState: CloudSyncState,
+    sharedSyncState: SharedSyncState,
     onSelectTheme: (AppThemeMode) -> Unit,
     onSetSyncLauncherIcon: (Boolean) -> Unit,
+    onSelectAiProvider: (AiProviderType) -> Unit,
     onExportBackup: (Uri) -> Unit,
     onImportBackup: (Uri) -> Unit,
-    onSyncNow: () -> Unit,
-    onClaimLegacyData: () -> Unit,
-    onSignOut: () -> Unit,
+    onSyncSharedQuestions: () -> Unit,
     contentPadding: PaddingValues
 ) {
     val ext = TestYourselfColors.extended
@@ -122,11 +123,164 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text("Settings & Themes", style = MaterialTheme.typography.headlineMedium)
-                    Text("Synchronized dark palettes & dynamic launcher icons", style = MaterialTheme.typography.bodySmall, color = ext.mutedText)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Settings & Updates", style = MaterialTheme.typography.headlineMedium)
+                    Text(
+                        "Themes, shared question updates & local privacy",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ext.mutedText
+                    )
                 }
                 NetworkStatusBadge(isOnline = isOnline)
+            }
+        }
+
+        // Shared Question Bank Sync (Read-Only, No Account Required)
+        item {
+            GlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 720.dp)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(
+                            if (sharedSyncState.isOffline) Icons.Outlined.CloudOff else Icons.Outlined.CloudDownload,
+                            contentDescription = null,
+                            tint = if (sharedSyncState.isOffline) ext.warning else MaterialTheme.colorScheme.primary
+                        )
+                        Text("Shared Question Database", style = MaterialTheme.typography.titleMedium)
+                    }
+                    Text(
+                        "Read-only access to centrally curated admission questions. No sign-in or account required.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    val syncedLabel = if (sharedSyncState.lastSyncedAt > 0L) {
+                        "Last updated: ${SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(sharedSyncState.lastSyncedAt))}"
+                    } else {
+                        "Not synced yet — tap Check for Updates when online."
+                    }
+                    Text(
+                        syncedLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ext.mutedText,
+                        modifier = Modifier.testTag("shared_last_updated_text")
+                    )
+                    if (sharedSyncState.lastSummary.isNotBlank()) {
+                        Text(
+                            sharedSyncState.lastSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    if (sharedSyncState.isOffline) {
+                        Surface(
+                            color = ext.infoContainer,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Offline mode active. Downloaded questions, bookmarks, and mock tests continue working without internet.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                    if (!sharedSyncState.lastError.isNullOrBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("shared_sync_error_banner")
+                        ) {
+                            Text(
+                                text = "Update error: ${sharedSyncState.lastError}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = onSyncSharedQuestions,
+                        enabled = !sharedSyncState.isSyncing,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("update_shared_questions_button")
+                    ) {
+                        Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (sharedSyncState.isSyncing) "Checking for Updates..." else "Check for Updates")
+                    }
+                }
+            }
+        }
+
+        // Optional AI Integration (OpenRouter-Ready, Zero Embedded Keys)
+        item {
+            GlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 720.dp)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text("Optional AI Integration", style = MaterialTheme.typography.titleMedium)
+                    }
+                    Text(
+                        "AI is optional and never blocks the app. Ready for future OpenRouter API integration with zero embedded API keys.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    AiProviderType.entries.forEach { provider ->
+                        val isSelected = aiProviderType == provider
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectAiProvider(provider) }
+                                .testTag("ai_provider_${provider.storageKey}"),
+                            shape = MaterialTheme.shapes.medium,
+                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else ext.cardBorder
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = provider.displayName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = provider.subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = ext.mutedText
+                                    )
+                                }
+                                if (isSelected) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Icon(
+                                        Icons.Outlined.CheckCircle,
+                                        contentDescription = "Selected AI provider",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -268,10 +422,10 @@ fun SettingsScreen(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Outlined.Storage, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Text("Local Database & Backup (Room)", style = MaterialTheme.typography.titleMedium)
+                        Text("Local Data & Backup (Room)", style = MaterialTheme.typography.titleMedium)
                     }
                     Text(
-                        "Approved questions stored locally: $approvedCount",
+                        "Approved questions stored on this device: $approvedCount",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     val backupLabel = if (lastBackupAt > 0L) {
@@ -304,155 +458,7 @@ fun SettingsScreen(
             }
         }
 
-        // Firebase Auth & Firestore Cloud Sync Status
-        item {
-            GlassCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 720.dp)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(
-                            if (cloudSyncState.isSignedIn) Icons.Outlined.CloudDone else Icons.Outlined.CloudOff,
-                            contentDescription = null,
-                            tint = if (cloudSyncState.isSignedIn) ext.success else ext.warning
-                        )
-                        Text("Firebase Auth & Cloud Sync", style = MaterialTheme.typography.titleMedium)
-                    }
-
-                    if (cloudSyncState.isSignedIn) {
-                        Text(
-                            "Signed in as ${cloudSyncState.email ?: cloudSyncState.displayName ?: cloudSyncState.uid}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            "Firestore records — Questions: ${cloudSyncState.cloudQuestionCount} " +
-                                "(AI approved: ${cloudSyncState.cloudAiApprovedCount}, " +
-                                "Authentic past: ${cloudSyncState.cloudAuthenticPastCount}, " +
-                                "Bookmarks: ${cloudSyncState.cloudBookmarkCount}) • " +
-                                "Mock attempts: ${cloudSyncState.cloudAttemptCount}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        val syncedLabel = if (cloudSyncState.lastSyncedAt > 0L) {
-                            "Last synced: ${SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(cloudSyncState.lastSyncedAt))}"
-                        } else {
-                            "Waiting for first cloud snapshot..."
-                        }
-                        Text(syncedLabel, style = MaterialTheme.typography.bodySmall, color = ext.mutedText)
-
-                        if (cloudSyncState.isOffline || cloudSyncState.pendingOutboxCount > 0) {
-                            Surface(
-                                color = ext.infoContainer,
-                                shape = MaterialTheme.shapes.small,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("sync_outbox_status_banner")
-                            ) {
-                                Text(
-                                    text = buildString {
-                                        if (cloudSyncState.isOffline) append("Offline mode active. ")
-                                        if (cloudSyncState.pendingOutboxCount > 0) {
-                                            append("${cloudSyncState.pendingOutboxCount} pending change(s) queued for automatic sync when online.")
-                                        } else {
-                                            append("Changes will be queued locally until internet returns.")
-                                        }
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(10.dp)
-                                )
-                            }
-                        }
-
-                        if (cloudSyncState.legacyRecordCount > 0) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                                shape = MaterialTheme.shapes.small,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("legacy_data_banner")
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = "Pre-migration local data found (${cloudSyncState.legacyRecordCount} record(s))",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                    Text(
-                                        text = "To prevent cross-account data leaks, records created before account isolation are not auto-uploaded. Import them only if they belong to this account.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                    OutlinedButton(
-                                        onClick = onClaimLegacyData,
-                                        modifier = Modifier.testTag("claim_legacy_data_button")
-                                    ) {
-                                        Icon(Icons.Outlined.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Import into My Account")
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        Text(
-                            "Not signed in. Local Room storage remains available offline.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = ext.warning
-                        )
-                    }
-
-                    if (!cloudSyncState.lastError.isNullOrBlank()) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            shape = MaterialTheme.shapes.small,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "Sync error: ${cloudSyncState.lastError}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.padding(10.dp)
-                            )
-                        }
-                    }
-
-                    if (cloudSyncState.isSignedIn) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                            Button(
-                                onClick = onSyncNow,
-                                enabled = !cloudSyncState.isSyncing,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("sync_now_button")
-                            ) {
-                                Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (cloudSyncState.isSyncing) "Syncing..." else "Sync Now")
-                            }
-                            OutlinedButton(
-                                onClick = onSignOut,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("sign_out_button")
-                            ) {
-                                Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Sign Out")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Security, AI & Privacy Architecture
+        // Privacy & Offline Architecture
         item {
             GlassCard(
                 modifier = Modifier
@@ -462,12 +468,13 @@ fun SettingsScreen(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Outlined.Security, contentDescription = null, tint = ext.success)
-                        Text("AI & Privacy Architecture", style = MaterialTheme.typography.titleMedium)
+                        Text("Privacy & Architecture", style = MaterialTheme.typography.titleMedium)
                     }
                     Text(
-                        "• Gemini AI runs via Firebase AI Logic with App Check attestation. Zero API keys are stored in source code or APK.\n" +
-                            "• On-device ML Kit OCR works offline with zero uploads.\n" +
-                            "• User-scoped Firestore rules isolate your Question Bank, bookmarks, attempts, results, and settings to your UID.",
+                        "• No user account, login, or registration is required.\n" +
+                            "• Bookmarks, mock test history, results, progress, and settings stay strictly local on your device and are never uploaded.\n" +
+                            "• Shared questions are read-only for users; only authorized administrators can publish or edit them.\n" +
+                            "• On-device ML Kit OCR works offline with zero uploads. Zero API keys are embedded in this APK.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

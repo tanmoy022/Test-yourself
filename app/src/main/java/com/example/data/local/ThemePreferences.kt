@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.ai.AiProviderType
 import com.example.data.model.AppThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -15,134 +16,108 @@ import kotlinx.coroutines.flow.map
 
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "test_yourself_prefs")
 
-data class UserSettingsSnapshot(
+data class LocalSettingsSnapshot(
     val themeMode: AppThemeMode = AppThemeMode.BLACK_WHITE,
     val syncLauncherIcon: Boolean = true,
     val lastBackupAt: Long = 0L,
-    val localDirty: Boolean = false
+    val lastSharedSyncAt: Long = 0L,
+    val lastSharedSyncError: String? = null,
+    val lastSharedSyncSummary: String = "",
+    val aiProviderType: AiProviderType = AiProviderType.NONE
 )
 
 /**
- * Per-UID DataStore preferences so signing out and switching Google accounts never leaks
- * themeMode, launcher-icon sync, or backup timestamps between users.
+ * Strictly local device preferences stored via Jetpack DataStore.
+ * No personal settings or sync timestamps are ever uploaded or shared.
  */
 class ThemePreferences(private val context: Context) {
 
     private object Keys {
-        val LEGACY_CLAIMED_BY_UID = stringPreferencesKey("legacy_claimed_by_uid")
-        fun themeMode(uid: String) = stringPreferencesKey("theme_mode_$uid")
-        fun syncLauncherIcon(uid: String) = booleanPreferencesKey("sync_launcher_icon_$uid")
-        fun lastBackupAt(uid: String) = longPreferencesKey("last_backup_at_$uid")
-        fun settingsDirty(uid: String) = booleanPreferencesKey("settings_dirty_$uid")
+        val THEME_MODE = stringPreferencesKey("local_theme_mode")
+        val SYNC_LAUNCHER_ICON = booleanPreferencesKey("local_sync_launcher_icon")
+        val LAST_BACKUP_AT = longPreferencesKey("local_last_backup_at")
+        val LAST_SHARED_SYNC_AT = longPreferencesKey("shared_last_sync_at")
+        val LAST_SHARED_SYNC_ERROR = stringPreferencesKey("shared_last_sync_error")
+        val LAST_SHARED_SYNC_SUMMARY = stringPreferencesKey("shared_last_sync_summary")
+        val AI_PROVIDER_TYPE = stringPreferencesKey("optional_ai_provider_type")
     }
 
-    private fun safeUid(uid: String?): String = uid?.trim().orEmpty()
-
-    fun observeThemeMode(uid: String?): Flow<AppThemeMode> {
-        val key = safeUid(uid)
-        return context.settingsDataStore.data.map { prefs ->
-            if (key.isEmpty()) AppThemeMode.BLACK_WHITE
-            else AppThemeMode.fromKey(prefs[Keys.themeMode(key)])
-        }
+    val themeMode: Flow<AppThemeMode> = context.settingsDataStore.data.map { prefs ->
+        AppThemeMode.fromKey(prefs[Keys.THEME_MODE])
     }
 
-    fun observeSyncLauncherIcon(uid: String?): Flow<Boolean> {
-        val key = safeUid(uid)
-        return context.settingsDataStore.data.map { prefs ->
-            if (key.isEmpty()) true
-            else prefs[Keys.syncLauncherIcon(key)] ?: true
-        }
+    val syncLauncherIcon: Flow<Boolean> = context.settingsDataStore.data.map { prefs ->
+        prefs[Keys.SYNC_LAUNCHER_ICON] ?: true
     }
 
-    fun observeLastBackupAt(uid: String?): Flow<Long> {
-        val key = safeUid(uid)
-        return context.settingsDataStore.data.map { prefs ->
-            if (key.isEmpty()) 0L
-            else prefs[Keys.lastBackupAt(key)] ?: 0L
-        }
+    val lastBackupAt: Flow<Long> = context.settingsDataStore.data.map { prefs ->
+        prefs[Keys.LAST_BACKUP_AT] ?: 0L
     }
 
-    fun observeSettingsDirty(uid: String?): Flow<Boolean> {
-        val key = safeUid(uid)
-        return context.settingsDataStore.data.map { prefs ->
-            if (key.isEmpty()) false
-            else prefs[Keys.settingsDirty(key)] ?: false
-        }
+    val lastSharedSyncAt: Flow<Long> = context.settingsDataStore.data.map { prefs ->
+        prefs[Keys.LAST_SHARED_SYNC_AT] ?: 0L
     }
 
-    suspend fun getSnapshot(uid: String): UserSettingsSnapshot {
-        val key = safeUid(uid)
+    val lastSharedSyncError: Flow<String?> = context.settingsDataStore.data.map { prefs ->
+        prefs[Keys.LAST_SHARED_SYNC_ERROR]?.takeIf { it.isNotBlank() }
+    }
+
+    val lastSharedSyncSummary: Flow<String> = context.settingsDataStore.data.map { prefs ->
+        prefs[Keys.LAST_SHARED_SYNC_SUMMARY].orEmpty()
+    }
+
+    val aiProviderType: Flow<AiProviderType> = context.settingsDataStore.data.map { prefs ->
+        AiProviderType.fromStorageKey(prefs[Keys.AI_PROVIDER_TYPE])
+    }
+
+    suspend fun getSnapshot(): LocalSettingsSnapshot {
         val prefs = context.settingsDataStore.data.first()
-        return UserSettingsSnapshot(
-            themeMode = AppThemeMode.fromKey(prefs[Keys.themeMode(key)]),
-            syncLauncherIcon = prefs[Keys.syncLauncherIcon(key)] ?: true,
-            lastBackupAt = prefs[Keys.lastBackupAt(key)] ?: 0L,
-            localDirty = prefs[Keys.settingsDirty(key)] ?: false
+        return LocalSettingsSnapshot(
+            themeMode = AppThemeMode.fromKey(prefs[Keys.THEME_MODE]),
+            syncLauncherIcon = prefs[Keys.SYNC_LAUNCHER_ICON] ?: true,
+            lastBackupAt = prefs[Keys.LAST_BACKUP_AT] ?: 0L,
+            lastSharedSyncAt = prefs[Keys.LAST_SHARED_SYNC_AT] ?: 0L,
+            lastSharedSyncError = prefs[Keys.LAST_SHARED_SYNC_ERROR]?.takeIf { it.isNotBlank() },
+            lastSharedSyncSummary = prefs[Keys.LAST_SHARED_SYNC_SUMMARY].orEmpty(),
+            aiProviderType = AiProviderType.fromStorageKey(prefs[Keys.AI_PROVIDER_TYPE])
         )
     }
 
-    suspend fun setThemeMode(uid: String, mode: AppThemeMode, markDirty: Boolean = true) {
-        val key = safeUid(uid)
-        if (key.isEmpty()) return
+    suspend fun setThemeMode(mode: AppThemeMode) {
         context.settingsDataStore.edit { prefs ->
-            prefs[Keys.themeMode(key)] = mode.storageKey
-            prefs[Keys.settingsDirty(key)] = markDirty
+            prefs[Keys.THEME_MODE] = mode.storageKey
         }
     }
 
-    suspend fun setSyncLauncherIcon(uid: String, enabled: Boolean, markDirty: Boolean = true) {
-        val key = safeUid(uid)
-        if (key.isEmpty()) return
+    suspend fun setSyncLauncherIcon(enabled: Boolean) {
         context.settingsDataStore.edit { prefs ->
-            prefs[Keys.syncLauncherIcon(key)] = enabled
-            prefs[Keys.settingsDirty(key)] = markDirty
+            prefs[Keys.SYNC_LAUNCHER_ICON] = enabled
         }
     }
 
-    suspend fun setLastBackupAt(uid: String, timestamp: Long, markDirty: Boolean = true) {
-        val key = safeUid(uid)
-        if (key.isEmpty()) return
+    suspend fun setLastBackupAt(timestamp: Long) {
         context.settingsDataStore.edit { prefs ->
-            prefs[Keys.lastBackupAt(key)] = timestamp
-            prefs[Keys.settingsDirty(key)] = markDirty
+            prefs[Keys.LAST_BACKUP_AT] = timestamp
         }
     }
 
-    suspend fun applyRemoteSettings(
-        uid: String,
-        themeMode: AppThemeMode,
-        syncLauncherIcon: Boolean,
-        lastBackupAt: Long
-    ) {
-        val key = safeUid(uid)
-        if (key.isEmpty()) return
+    suspend fun setAiProviderType(type: AiProviderType) {
         context.settingsDataStore.edit { prefs ->
-            val currentDirty = prefs[Keys.settingsDirty(key)] ?: false
-            if (!currentDirty) {
-                prefs[Keys.themeMode(key)] = themeMode.storageKey
-                prefs[Keys.syncLauncherIcon(key)] = syncLauncherIcon
-                val currentBackup = prefs[Keys.lastBackupAt(key)] ?: 0L
-                if (lastBackupAt >= currentBackup) {
-                    prefs[Keys.lastBackupAt(key)] = lastBackupAt
-                }
-            }
+            prefs[Keys.AI_PROVIDER_TYPE] = type.storageKey
         }
     }
 
-    suspend fun markSettingsClean(uid: String) {
-        val key = safeUid(uid)
-        if (key.isEmpty()) return
+    suspend fun recordSharedSyncSuccess(timestamp: Long, summary: String) {
         context.settingsDataStore.edit { prefs ->
-            prefs[Keys.settingsDirty(key)] = false
+            prefs[Keys.LAST_SHARED_SYNC_AT] = timestamp
+            prefs.remove(Keys.LAST_SHARED_SYNC_ERROR)
+            prefs[Keys.LAST_SHARED_SYNC_SUMMARY] = summary
         }
     }
 
-    suspend fun getLegacyClaimedByUid(): String? =
-        context.settingsDataStore.data.first()[Keys.LEGACY_CLAIMED_BY_UID]
-
-    suspend fun markLegacyClaimedBy(uid: String) {
+    suspend fun recordSharedSyncError(errorMessage: String) {
         context.settingsDataStore.edit { prefs ->
-            prefs[Keys.LEGACY_CLAIMED_BY_UID] = uid
+            prefs[Keys.LAST_SHARED_SYNC_ERROR] = errorMessage
         }
     }
 }

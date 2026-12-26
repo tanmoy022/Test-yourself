@@ -437,9 +437,6 @@ class MockTestViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             val saveResult = container.testHistoryRepository.saveAttempt(attempt)
             val savedId = saveResult.getOrNull() ?: 0L
-            saveResult.onFailure { err ->
-                _notice.value = "Result saved locally; cloud sync error: ${err.localizedMessage ?: "Pending retry"}"
-            }
             container.examRepository.clearDraft()
             _lastResult.value = LoadedAttemptResult(attempt.copy(id = savedId), result, snapshots)
             _session.value = ExamSessionState(isActive = false)
@@ -512,10 +509,7 @@ class MockTestViewModel(private val container: AppContainer) : ViewModel() {
 
     fun deleteAttempt(id: Long) {
         viewModelScope.launch {
-            val result = container.testHistoryRepository.deleteAttempt(id)
-            result.onFailure { err ->
-                _notice.value = "Deleted locally; cloud delete queued after error: ${err.localizedMessage ?: "Pending retry"}"
-            }
+            container.testHistoryRepository.deleteAttempt(id)
         }
     }
 

@@ -11,6 +11,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    defaults:
+      run:
+        working-directory: .
 
     steps:
       - name: Checkout repository
@@ -84,6 +87,37 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Prepare Gradle wrapper from project root
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f ./settings.gradle.kts || {
+            echo "::error::settings.gradle.kts not found in $(pwd)"
+            ls -la
+            exit 1
+          }
+          if [ -f ./gradlew ] && [ -f ./gradle/wrapper/gradle-wrapper.jar ]; then
+            chmod +x ./gradlew
+            echo "GRADLE_CMD=./gradlew" >> "$GITHUB_ENV"
+            echo "Using repository Gradle wrapper: ./gradlew"
+          elif [ -f ./gradle/wrapper/gradle-wrapper.properties ]; then
+            echo "::warning::gradlew or gradle/wrapper/gradle-wrapper.jar missing from checkout; bootstrapping pinned Gradle from gradle-wrapper.properties. Commit gradlew, gradlew.bat, and gradle/wrapper/gradle-wrapper.jar to GitHub."
+            DIST_URL="$(sed -n 's/^distributionUrl=//p' ./gradle/wrapper/gradle-wrapper.properties | sed 's/\\:/:/g' | tr -d '\r')"
+            test -n "$DIST_URL"
+            DIST_DIR="$RUNNER_TEMP/gradle-dist"
+            rm -rf "$DIST_DIR"
+            mkdir -p "$DIST_DIR"
+            curl -fsSL "$DIST_URL" -o "$DIST_DIR/gradle.zip"
+            unzip -q "$DIST_DIR/gradle.zip" -d "$DIST_DIR"
+            GRADLE_BIN="$(find "$DIST_DIR" -maxdepth 3 -type f -path '*/bin/gradle' | head -n 1)"
+            test -x "$GRADLE_BIN"
+            echo "GRADLE_CMD=$GRADLE_BIN" >> "$GITHUB_ENV"
+            echo "Bootstrapped pinned Gradle: $GRADLE_BIN ($DIST_URL)"
+          else
+            echo "::error::Missing gradlew and gradle/wrapper/gradle-wrapper.properties at project root."
+            exit 1
+          fi
+
       - name: Verify required release signing secrets
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -108,9 +142,7 @@ jobs:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-        run: |
-          chmod +x gradlew
-          ./gradlew :app:assembleRelease --stacktrace
+        run: '"$GRADLE_CMD" :app:assembleRelease --stacktrace'
 
       - name: Verify Release APK signature, alignment, and package metadata
         run: |

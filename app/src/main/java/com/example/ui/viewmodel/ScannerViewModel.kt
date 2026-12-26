@@ -18,7 +18,7 @@ private const val TAG = "ScannerViewModel"
 data class ScannerUiState(
     val pages: List<ScanPage> = emptyList(),
     val isBatchProcessing: Boolean = false,
-    val useAiVisionEnhancement: Boolean = true,
+    val useAiVisionEnhancement: Boolean = false,
     val processingStatusText: String = "",
     val combinedExtractedText: String = "",
     val allHandwrittenWarnings: List<String> = emptyList(),
@@ -121,12 +121,13 @@ class ScannerViewModel(private val container: AppContainer) : ViewModel() {
                     var hwNotes = emptyList<String>()
                     var summary = "ML Kit extracted ${ocr.blockCount} block(s), ${ocr.lineCount} line(s)."
 
-                    if (useAi && isOnline && ocr.bitmapForVision != null) {
+                    val aiProvider = container.activeAiProvider
+                    if (useAi && isOnline && ocr.bitmapForVision != null && aiProvider.isConfigured) {
                         _uiState.update {
-                            it.copy(processingStatusText = "AI vision checking ${page.label} for tables & handwritten marks...")
+                            it.copy(processingStatusText = "${aiProvider.providerName} checking ${page.label} for tables & handwritten marks...")
                         }
                         try {
-                            val vision = container.geminiAiService.analyzeScannedPage(ocr.bitmapForVision, ocr.rawText)
+                            val vision = aiProvider.analyzeScannedPage(ocr.bitmapForVision, ocr.rawText)
                             finalExtracted = vision.extractedText
                             contentTypes = vision.detectedContentTypes.ifEmpty { contentTypes }
                             hwMarks = vision.handwrittenMarksDetected
@@ -135,11 +136,13 @@ class ScannerViewModel(private val container: AppContainer) : ViewModel() {
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
-                            Log.e(TAG, "AI vision analysis failed for ${page.label}", e)
-                            aiFallbackNotice = "On-device ML Kit OCR succeeded; AI vision enhancement failed: ${e.localizedMessage ?: "Network/AI error"}"
+                            Log.e(TAG, "Optional AI vision analysis failed for ${page.label}", e)
+                            aiFallbackNotice = "On-device ML Kit OCR succeeded; optional AI vision failed: ${e.localizedMessage ?: "Provider unavailable"}"
                         }
+                    } else if (useAi && !aiProvider.isConfigured) {
+                        aiFallbackNotice = "Processed with offline ML Kit OCR. Optional AI vision is not configured (see Settings)."
                     } else if (useAi && !isOnline) {
-                        aiFallbackNotice = "Offline mode: processed pages with on-device ML Kit OCR. Connect to the internet for AI handwritten-mark analysis."
+                        aiFallbackNotice = "Offline mode: processed pages with on-device ML Kit OCR."
                     }
 
                     ocr.bitmapForVision?.recycle()
